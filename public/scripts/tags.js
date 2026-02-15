@@ -343,6 +343,23 @@ const TAG_FOLDER_DEFAULT_TYPE = 'NONE';
  * @type {Tag[]}
  */
 let tags = [];
+/** @type {Map<string, Tag>} */
+let tagsCache = null;
+
+function invalidateTagsCache() {
+    tagsCache = null;
+}
+
+function getTagsCache() {
+    if (tagsCache) {
+        return tagsCache;
+    }
+    tagsCache = new Map();
+    for (const tag of tags) {
+        tagsCache.set(tag.id, tag);
+    }
+    return tagsCache;
+}
 
 /**
  * A map representing the key of an entity (character avatar, group id, etc) with a corresponding array of tags this entity has assigned. The array might not exist if no tags were assigned yet.
@@ -367,7 +384,7 @@ let expanded_tags_cache = [];
  * @returns The filtered list of entities
  */
 function filterByTagState(entities, { globalDisplayFilters = false, subForEntity = undefined, filterHidden = true } = {}) {
-    const filterData = structuredClone(entitiesFilter.getFilterData(FILTER_TYPES.TAG));
+    const filterData = entitiesFilter.getFilterData(FILTER_TYPES.TAG);
 
     entities = entities.filter(entity => {
         if (entity.type === 'tag') {
@@ -383,10 +400,11 @@ function filterByTagState(entities, { globalDisplayFilters = false, subForEntity
     if (globalDisplayFilters) {
         // Prepare some data for caching and performance
         const closedFolders = entities.filter(x => x.type === 'tag' && TAG_FOLDER_TYPES[x.item.folder_type] === TAG_FOLDER_TYPES.CLOSED);
+        const actualClosedFolderIds = new Set(closedFolders.filter(f => !filterData.selected.includes(f.id)).map(f => f.id));
 
         entities = entities.filter(entity => {
             // Hide entities that are in a closed folder, unless that one is opened
-            if (filterHidden && entity.type !== 'tag' && closedFolders.some(f => entitiesFilter.isElementTagged(entity, f.id) && !filterData.selected.includes(f.id))) {
+            if (filterHidden && entity.type !== 'tag' && actualClosedFolderIds.size > 0 && entitiesFilter.isElementTagged(entity, actualClosedFolderIds)) {
                 return false;
             }
 
@@ -417,9 +435,10 @@ function filterByTagState(entities, { globalDisplayFilters = false, subForEntity
  * @returns {object[]} The filtered list of entities that apply to the given tag
  */
 function filterTagSubEntities(tag, entities, { filterHidden = true } = {}) {
-    const filterData = structuredClone(entitiesFilter.getFilterData(FILTER_TYPES.TAG));
+    const filterData = entitiesFilter.getFilterData(FILTER_TYPES.TAG);
 
     const closedFolders = entities.filter(x => x.type === 'tag' && TAG_FOLDER_TYPES[x.item.folder_type] === TAG_FOLDER_TYPES.CLOSED);
+    const actualClosedFolderIds = new Set(closedFolders.filter(f => !filterData.selected.includes(f.id)).map(f => f.id));
 
     entities = entities.filter(sub => {
         // Filter out all tags and and all who isn't tagged for this item
@@ -428,7 +447,7 @@ function filterTagSubEntities(tag, entities, { filterHidden = true } = {}) {
         }
 
         // Hide entities that are in a closed folder, unless the closed folder is opened or we display a closed folder
-        if (filterHidden && sub.type !== 'tag' && TAG_FOLDER_TYPES[tag.folder_type] !== TAG_FOLDER_TYPES.CLOSED && closedFolders.some(f => entitiesFilter.isElementTagged(sub, f.id) && !filterData.selected.includes(f.id))) {
+        if (filterHidden && sub.type !== 'tag' && TAG_FOLDER_TYPES[tag.folder_type] !== TAG_FOLDER_TYPES.CLOSED && actualClosedFolderIds.size > 0 && entitiesFilter.isElementTagged(sub, actualClosedFolderIds)) {
             return false;
         }
 
@@ -613,6 +632,7 @@ function filterByFolder(filterHelper) {
 
 function loadTagsSettings(settings) {
     tags = settings.tags !== undefined ? settings.tags : DEFAULT_TAGS;
+    invalidateTagsCache();
     tag_map = settings.tag_map !== undefined ? settings.tag_map : Object.create(null);
 }
 
@@ -647,8 +667,9 @@ function getTagsList(key, sort = true) {
         return [];
     }
 
+    const tagsCache = getTagsCache();
     const list = tag_map[key]
-        .map(x => tags.find(y => y.id === x))
+        .map(x => tagsCache.get(x))
         .filter(x => x);
     if (sort) list.sort(compareTagsForSort);
     return list;
@@ -1132,6 +1153,7 @@ function createNewTag(tagName) {
 
     const tag = newTag(tagName);
     tags.push(tag);
+    invalidateTagsCache();
     console.debug('Created new tag', tag.name, 'with id', tag.id);
     return tag;
 }
@@ -1233,6 +1255,8 @@ function printTagList(element, { tags = undefined, addTag = undefined, forEntity
     let additionalTagsPrinted = 0;
     let tagsSkipped = 0;
 
+    const fragment = document.createDocumentFragment();
+
     for (const tag of printableTags) {
         // If we have a custom action selector, we override that tag options for each tag
         if (customAction) {
@@ -1248,7 +1272,7 @@ function printTagList(element, { tags = undefined, addTag = undefined, forEntity
         if (shouldPrintTag(tag) || additionalTagsPrinted++ < availableSlotsForAdditionalTags) {
             // Check if this tag is in the inactive list
             const isInactive = inactiveTags.includes(tag.id);
-            appendTagToList($element, tag, { ...tagOptions, isInactive });
+            appendTagToList(fragment, tag, { ...tagOptions, isInactive, skipExistsCheck: true });
         } else {
             tagsSkipped++;
         }
@@ -1279,8 +1303,10 @@ function printTagList(element, { tags = undefined, addTag = undefined, forEntity
         // It should never be marked as a removable tag, because it's just an expander action
         /** @type {TagOptions} */
         const placeholderTagOptions = { ...tagOptions, removable: false };
-        appendTagToList($element, placeholderTag, placeholderTagOptions);
+        appendTagToList(fragment, placeholderTag, { ...placeholderTagOptions, skipExistsCheck: true });
     }
+
+    $element.append(fragment);
 }
 
 /**
@@ -1871,6 +1897,7 @@ async function onTagRestoreFileSelect(e) {
 
         tags.push(tag);
     }
+    invalidateTagsCache();
 
     // Import tag_map
     for (const key of Object.keys(data.tag_map)) {
@@ -1962,6 +1989,7 @@ async function onTagsPruneClick() {
     for (const tag of tagsToPrune) {
         tags.splice(tags.indexOf(tag), 1);
     }
+    invalidateTagsCache();
 
     for (const key of tagMapsToPrune) {
         delete tag_map[key];
@@ -2150,6 +2178,7 @@ async function onTagDeleteClick() {
 
     const index = tags.findIndex(x => x.id === id);
     tags.splice(index, 1);
+    invalidateTagsCache();
     $(`.tag[id="${id}"]`).remove();
     $(`.tag_view_item[id="${id}"]`).remove();
 
