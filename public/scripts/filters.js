@@ -212,9 +212,18 @@ export class FilterHelper {
     isElementTagged(entity, tagId) {
         const isCharacter = entity.type === 'character';
         const lookupValue = isCharacter ? entity.item.avatar : String(entity.id);
-        const isTagged = Array.isArray(tag_map[lookupValue]) && tag_map[lookupValue].includes(tagId);
+        const tags = tag_map[lookupValue];
+        if (!Array.isArray(tags)) return false;
 
-        return isTagged;
+        if (Array.isArray(tagId)) {
+            return tagId.some(id => tags.includes(id));
+        }
+
+        if (tagId instanceof Set) {
+            return tags.some(id => tagId.has(id));
+        }
+
+        return tags.includes(tagId);
     }
 
     /**

@@ -982,30 +982,33 @@ export async function printCharacters(fullRefresh = false) {
         formatSizeChanger: renderPaginationDropdown(pageSize, sizeChangerOptions),
         showNavigator: true,
         callback: async function (/** @type {Entity[]} */ data) {
-            $(listId).empty();
+            const fragment = document.createDocumentFragment();
+            const $fragment = $(fragment);
             if (power_user.bogus_folders && isBogusFolderOpen()) {
-                $(listId).append(getBackBlock());
+                $fragment.append(getBackBlock());
             }
             if (!data.length) {
                 const emptyBlock = await getEmptyBlock();
-                $(listId).append(emptyBlock);
+                $fragment.append(emptyBlock);
             }
             let displayCount = 0;
             for (const i of data) {
                 switch (i.type) {
                     case 'character':
-                        $(listId).append(getCharacterBlock(i.item, i.id));
+                        $fragment.append(getCharacterBlock(i.item, i.id));
                         displayCount++;
                         break;
                     case 'group':
-                        $(listId).append(getGroupBlock(i.item));
+                        $fragment.append(getGroupBlock(i.item));
                         displayCount++;
                         break;
                     case 'tag':
-                        $(listId).append(getTagBlock(i.item, i.entities, i.hidden, i.isUseless));
+                        $fragment.append(getTagBlock(i.item, i.entities, i.hidden, i.isUseless));
                         break;
                 }
             }
+
+            $(listId).empty().append(fragment);
 
             const hidden = (characters.length + groups.length) - displayCount;
             if (hidden > 0 && entitiesFilter.hasAnyFilter()) {
@@ -10617,9 +10620,14 @@ export async function deleteCharacter(characterKey, { deleteChats = true } = {})
         }
 
         await eventSource.emit(event_types.CHARACTER_DELETED, { id: chid, character: character });
+
+        const index = characters.indexOf(character);
+        if (index !== -1) {
+            characters.splice(index, 1);
+        }
     }
 
-    await removeCharacterFromUI();
+    await removeCharacterFromUI(false);
 }
 
 /**
@@ -10628,15 +10636,20 @@ export async function deleteCharacter(characterKey, { deleteChats = true } = {})
  * character ID, resetting characters array and chat metadata, deselecting character's tab
  * panel, removing character name from navigation tabs, clearing chat, fetching updated list of characters.
  * It also ensures to save the settings after all the operations.
+ * @param {boolean} [fetchCharacters=true] Whether to fetch the character list from the server
  */
-async function removeCharacterFromUI() {
+async function removeCharacterFromUI(fetchCharacters = true) {
     preserveNeutralChat();
     await clearChat();
     $('#character_cross').trigger('click');
     resetChatState();
     $(document.getElementById('rm_button_selected_ch')).children('h2').text('');
     restoreNeutralChat();
-    await getCharacters();
+    if (fetchCharacters) {
+        await getCharacters();
+    } else {
+        await printCharacters(true);
+    }
     await printMessages();
     saveSettingsDebounced();
     await eventSource.emit(event_types.CHAT_CHANGED, getCurrentChatId());
